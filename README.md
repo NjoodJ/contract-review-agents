@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" width="100%"></p>
+
 # Contract Review Agents
 
 A multi-agent contract review pipeline built on LangGraph, evaluated stage by stage on the public CUAD dataset (510 commercial contracts annotated by lawyers across 41 clause categories).
