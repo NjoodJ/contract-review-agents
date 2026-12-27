@@ -1,0 +1,24 @@
+SOFTWARE SERVICES AGREEMENT
+
+This Software Services Agreement is entered into between Northwind Analytics Ltd. ("Provider") and Example Retail Co. ("Customer"). Both parties are fictional and this document exists only to demonstrate the pipeline.
+
+1. Services
+1.1 Provider will deliver the hosted analytics platform described in Schedule A, including support during business hours.
+1.2 Customer will provide access to the data sources required for the platform to operate.
+
+2. Term and Renewal
+2.1 This Agreement begins on the Effective Date and continues for an initial term of twelve (12) months.
+2.2 After the initial term, this Agreement will automatically renew for successive one (1) year periods.
+
+3. Exclusivity
+3.1 During the term, Customer shall purchase analytics services exclusively from Provider and shall not engage any other provider for substantially similar services.
+
+4. Limitation of Liability
+4.1 Neither party shall be liable for indirect, incidental or consequential damages.
+4.2 Notwithstanding Section 4.1, Provider's liability for breach of its data protection obligations shall be unlimited and shall not be subject to any cap.
+
+5. Assignment
+5.1 Neither party may assign this Agreement without the prior written consent of the other party, which shall not be unreasonably withheld.
+
+6. Termination
+6.1 Either party may terminate this Agreement for material breach on thirty (30) days written notice if the breach is not cured.
