@@ -1,6 +1,5 @@
+.env
 __pycache__/
 *.pyc
-.venv/
-.env
-results/
+output/
 .pytest_cache/

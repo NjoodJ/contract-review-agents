@@ -1,123 +1,215 @@
-# contract-review-agents
+# Contract Review Agents
 
-Multi-agent contract review with LangGraph, evaluated **per stage** on the public
-[CUAD](https://www.atticusprojectai.org/cuad) dataset (510 contracts annotated by lawyers).
+A multi-agent contract review pipeline built on LangGraph, evaluated stage by stage on the public CUAD dataset (510 commercial contracts annotated by lawyers across 41 clause categories).
 
-Most multi-agent demos split work by step: one agent reads, one summarises, one writes.
-This project splits it by **failure mode**. Each stage fails in a different way, so each
-stage is built and measured differently:
+> **Disclaimer:** This project supports a lawyer's review. It does not provide legal advice.
 
-| Stage | Fails on | Built as | Measured by |
-|---|---|---|---|
-| Ingestion | parsing | plain code, structure-aware splitting | gold clause spans kept intact |
-| Extraction | reading | LLM agent, verbatim quotes, schema validation | per-category P / R / F1, span token-F1 |
-| Risk | logic | deterministic rules | flag agreement vs rules applied to gold clauses |
+---
+
+## Overview
+
+Most multi-agent demos split the work by step. This pipeline splits it by **failure mode**: each stage fails in a different way, so each stage is built and measured differently.
+
+| Stage | Fails On | Built As | Measured By |
+|-------|----------|----------|-------------|
+| Section Splitting | Parsing | Plain code, structure-aware | Gold clause spans kept intact |
+| Clause Extraction | Reading | LLM agent with quote verification | Per-category Precision / Recall / F1 |
+| Risk Assessment | Logic | Deterministic rules | Flag agreement with rules applied to gold clauses |
 
 The model interprets. The code decides.
 
-## Architecture
+---
 
-```mermaid
-flowchart LR
-    A[Contract text] --> B[ingest<br/>structure-aware sections]
-    B --> C[extract<br/>LLM agent per section]
-    C --> D[assess_risk<br/>deterministic rules]
-    D -- HIGH --> E[human_review<br/>interrupt + checkpoint]
-    D -- otherwise --> F[report]
-    E --> F
+## Project Structure
+
+```
+contract-review-agents/
+│
+├── app.py
+├── evaluate.py
+├── graph.py
+├── agents.py
+├── prompts.py
+├── state.py
+├── constants.py
+├── config.py
+├── llm.py
+├── requirements.txt
+├── .env.example
+├── README.md
+│
+├── tools/
+│   └── cuad_loader.py
+│
+├── utils/
+│   ├── __init__.py
+│   ├── sections.py
+│   ├── risk_rules.py
+│   └── metrics.py
+│
+├── examples/
+│   └── sample_contract.txt
+│
+└── tests/
 ```
 
-- **Ingestion** splits on contract structure (`ARTICLE IV`, `Section 7.2`, `12.3`, all-caps headings),
-  merges fragments and caps section size on paragraph breaks. A clause cut in half is a clause the
-  model never sees whole.
-- **Extraction** runs one section at a time with short category definitions. Every quote is checked
-  against the source section; a quote that is not in the text is rejected, not trusted. Malformed
-  JSON is sent back to the model with the parse error, up to a retry limit, and failures are recorded.
-- **Risk** is ordinary Python: uncapped liability is HIGH, a missing liability cap or governing law is
-  MEDIUM, auto-renewal without a notice window is MEDIUM, and so on. Every flag carries a reason a
-  lawyer can read and disagree with.
-- **Human in the loop**: HIGH-risk contracts pause before `human_review`. State is checkpointed, so
-  the run resumes exactly where it stopped once a reviewer decides.
+---
 
-## Quickstart
+## The Agents
 
-Any OpenAI-compatible endpoint works. Contracts are sensitive, so the default is a local server.
+### Pipeline Sequence
+
+```
+intake_agent
+    ↓
+section_split_agent
+    ↓
+clause_extraction_agent
+    ↓
+risk_assessment_agent
+    ↓ (conditional routing)
+    ├── high risk → human_review_agent (interrupt + checkpoint)
+    │                    ↓
+    └──────────────→ final_report_agent
+                         ↓
+                        END
+```
+
+### Agent Outputs
+
+| # | Agent | State Key | Main Output |
+|---|-------|-----------|-------------|
+| 01 | Intake | `clean_text` | Normalized contract text |
+| 02 | Section Split | `sections` | Sections split on headings (`ARTICLE IV`, `Section 7.2`, `12.3`) |
+| 03 | Clause Extraction | `clauses` · `rejected_clauses` | Verbatim clauses per category + rejected quotes with reason |
+| 04 | Risk Assessment | `risk_assessment` | risk_level · risk_flags[{rule, level, reason}] |
+| 05 | Human Review | `reviewer_decision` | approve / reject (high risk only) |
+| 06 | Final Report | `final_report` | clauses_by_category · missing_categories · risk_flags |
+
+---
+
+## Design Decisions
+
+| Decision | Why |
+|----------|-----|
+| Split on contract structure, not character count | A clause cut in half is a clause the model never sees whole |
+| One section per LLM call | Short context keeps open models accurate |
+| Verbatim quotes only | Every quote is checked against the section; a quote not found in the text is rejected |
+| Retry on invalid JSON | The parse error is sent back to the model, up to `MAX_LLM_RETRIES` |
+| Risk rules in code | Same input, same flag, every time; each flag carries a reason a lawyer can review |
+| Human-in-the-loop on high risk | The graph pauses before `human_review_agent`; state is checkpointed and resumes after the decision |
+
+---
+
+## Risk Rules
+
+| Rule | Level | Condition |
+|------|-------|-----------|
+| `uncapped_liability` | High | Uncapped Liability found |
+| `no_liability_cap` | Medium | No Cap On Liability and no Uncapped Liability |
+| `auto_renewal_no_exit` | Medium | Renewal Term without Notice Period To Terminate Renewal |
+| `non_compete` | Medium | Non-Compete found |
+| `exclusivity` | Medium | Exclusivity found |
+| `no_governing_law` | Medium | Governing Law missing |
+| `change_of_control` | Low | Change Of Control found |
+
+---
+
+## Environment Variables
+
+Create a `.env` file (see `.env.example`):
+
+```env
+OPENAI_API_KEY=EMPTY
+OPENAI_BASE_URL=http://localhost:8000/v1
+OPENAI_MODEL=Qwen/Qwen2.5-7B-Instruct
+
+MOCK_MODE=false
+```
+
+Any OpenAI-compatible endpoint works: vLLM, Ollama, or a hosted API. Contracts are sensitive, so the default points to a local server.
+
+---
+
+## Installation & Running
 
 ```bash
+conda create -n contract-review python=3.11 -y
+conda activate contract-review
+
 pip install -r requirements.txt
 
-# serve an open model locally (vLLM shown; Ollama works too)
 vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000
 
-export LLM_BASE_URL=http://localhost:8000/v1
-export LLM_MODEL=Qwen/Qwen2.5-7B-Instruct
-
-# review one contract
-python -m src.run review examples/sample_contract.txt
-
-# per-stage evaluation on CUAD
-python -m src.run evaluate --n 20
-python -m src.run evaluate --n 100 --ingestion-only   # no model needed
+python app.py
 ```
 
-For Ollama: `LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=qwen2.5:7b`.
+For Ollama: `OPENAI_BASE_URL=http://localhost:11434/v1` and `OPENAI_MODEL=qwen2.5:7b`.
 
-Results are written to `results/report.md` and `results/metrics.json`.
+To try the pipeline without a model, set `MOCK_MODE=true`.
 
-## Results
+---
 
-> Run `python -m src.run evaluate` and paste `results/report.md` here.
-> Numbers below are intentionally left empty until measured.
+## CLI Runner
+
+```bash
+python app.py
+
+python app.py path/to/contract.txt
+
+python app.py path/to/contract.txt --decision approve --output ./results
+```
+
+---
+
+## Evaluation
+
+```bash
+python evaluate.py --n 20
+
+python evaluate.py --n 100 --ingestion-only
+
+python evaluate.py --n 20 --local-path CUAD_v1.json
+```
+
+The report is saved to `output/eval_report.md` and `output/eval_metrics.json`.
 
 | Stage | Metric | Value |
-|---|---|---|
-| Ingestion | gold spans intact, structure-aware | – |
-| Ingestion | gold spans intact, fixed 2,000 chars | – |
-| Extraction | micro F1 | – |
-| Extraction | quoted-span token F1 | – |
-| Risk | flag F1 vs gold-clause flags | – |
-| Risk | overall level agreement | – |
+|-------|--------|-------|
+| Section Split | Gold spans intact — structure-aware | – |
+| Section Split | Gold spans intact — fixed 2,000 chars | – |
+| Clause Extraction | Micro F1 | – |
+| Clause Extraction | Quoted span token F1 | – |
+| Risk Assessment | Flag F1 vs gold clauses | – |
+| Risk Assessment | Overall risk level agreement | – |
 
-## Why evaluate per stage
+The risk rules are unit-tested, so any risk error on CUAD traces back to an upstream stage: either the clause was missed by extraction, or it was never intact in one section.
 
-An end-to-end score says how often the pipeline is right. It does not say what to fix.
-Here, if risk agreement is low, you can check whether extraction missed the clause
-(extraction recall) or whether the clause was never intact in one section (ingestion).
-The risk rules themselves are unit-tested, so a risk error on CUAD is always an upstream error.
-
-## Project layout
-
-```
-src/
-  config.py       endpoint settings, target categories and definitions
-  data.py         CUAD loading (Hugging Face or local SQuAD JSON)
-  ingestion.py    structure-aware and fixed-size splitting
-  llm.py          OpenAI-compatible client, JSON parsing, validated retries
-  extraction.py   extraction agent with quote verification
-  risk.py         deterministic risk rules
-  graph.py        LangGraph state machine with human-in-the-loop
-  evaluate.py     per-stage metrics and report
-  run.py          CLI
-tests/            offline tests, no model or network needed
-examples/         a fictional sample contract
-```
+---
 
 ## Tests
 
 ```bash
-pytest -q
+pytest
 ```
 
-The tests run without a model: a scripted chat function stands in for the LLM to check JSON
-retries, quote verification, risk rules, routing and metrics.
+Tests run in `MOCK_MODE` with no model or network: section splitting, risk rules, metrics, quote verification, JSON retry, and the human-review interrupt.
 
-## Limitations
+---
 
-- Ten of CUAD's 41 categories are reviewed; adding one means a definition in `config.py` and,
-  if it carries risk, a rule in `risk.py`.
-- Extraction scores clause presence per contract, not every span.
-- Not legal advice. The rules are examples of business policy, not a legal standard.
+## Tech Stack
 
-## License
+| Component | Technology |
+|-----------|-----------|
+| Pipeline | LangGraph StateGraph |
+| Checkpointing | LangGraph MemorySaver |
+| LLM Serving | vLLM / Ollama (OpenAI-compatible) |
+| Default Model | Qwen2.5-7B-Instruct |
+| Dataset | CUAD (Hugging Face `theatticusproject/cuad-qa`) |
+| CI | GitHub Actions (flake8 + pytest) |
 
-MIT. CUAD is released by The Atticus Project under CC BY 4.0.
+---
+
+## Disclaimer
+
+The risk rules are examples of business policy, not a legal standard. CUAD is released by The Atticus Project under CC BY 4.0.
