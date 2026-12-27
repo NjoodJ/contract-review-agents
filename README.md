@@ -59,20 +59,18 @@ contract-review-agents/
 
 ### Pipeline Sequence
 
-```
-intake_agent
-    ↓
-section_split_agent
-    ↓
-clause_extraction_agent
-    ↓
-risk_assessment_agent
-    ↓ (conditional routing)
-    ├── high risk → human_review_agent (interrupt + checkpoint)
-    │                    ↓
-    └──────────────→ final_report_agent
-                         ↓
-                        END
+```mermaid
+flowchart TB
+    I[intake_agent] --> S[section_split_agent<br/>structure-aware sections]
+    S --> X[clause_extraction_agent<br/>LLM · verbatim quotes · retry on bad JSON]
+    X --> R{risk_assessment_agent<br/>deterministic rules}
+    R -->|high risk| H[human_review_agent<br/>interrupt + checkpoint]
+    R -->|otherwise| F[final_report_agent]
+    H --> F
+    F --> E([END])
+
+    style R fill:#6a3fb5,color:#fff
+    style H fill:#cdbfee
 ```
 
 ### Agent Outputs
